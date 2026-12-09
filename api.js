@@ -264,6 +264,34 @@ AirtouchAPI.prototype.decode_groups_status = function(data) {
 	this.emit("groups_status", groups_status);
 };
 
+// decode a single complete message received from the Airtouch
+AirtouchAPI.prototype.handleMessage = function(message) {
+	let header = message.slice(0, 6);
+	if (header[3] != MAGIC.ADDRESS_BYTES[0]) {
+		this.log("API | WARNING: invalid header " + header.toString("hex"));
+	}
+	let msgid = header[4];
+	let msgtype = header[5];
+	let datalen = message.slice(6, 8);
+	let data = message.slice(8, message.length - 2);
+	let crc = message.readUInt16BE(message.length - 2);
+	this.log("API | Received message with id " + msgid + " and data " + data.toString("hex"));
+	if (crc != crc16([...header.slice(2), ...datalen, ...data])) {
+		this.log("API | ERROR: invalid crc");
+		return;
+	}
+	switch (msgtype) {
+		case MAGIC.MSGTYPE_GRP_STAT:
+			// decode groups status info
+			this.decode_groups_status(data);
+			break;
+		case MAGIC.MSGTYPE_AC_STAT:
+			// decode ac status info
+			this.decode_ac_status(data);
+			break;
+	}
+};
+
 // connect to Airtouch Touchpad Controller socket on tcp port 9004
 AirtouchAPI.prototype.connect = function(address) {
 	this.device = new net.Socket();
@@ -279,34 +307,31 @@ AirtouchAPI.prototype.connect = function(address) {
 		this.log("API | Disconnected from Airtouch");
 	});
 	// listener callback
-	this.device.on("readable", () => {
-		let header = this.device.read(6);
-		if (!header)
-			return;
-		if (header[0] != MAGIC.HEADER_BYTES[0]
-			|| header[1] != MAGIC.HEADER_BYTES[1]
-			|| header[3] != MAGIC.ADDRESS_BYTES[0]) {
-			this.log("API | WARNING: invalid header " + header.toString("hex"));
-		}
-		let msgid = header[4];
-		let msgtype = header[5];
-		let datalen = this.device.read(2);
-		let data = this.device.read(datalen.readUInt16BE());
-		let crc = this.device.read(2);
-		this.log("API | Received message with id " + msgid + " and data " + data.toString("hex"));
-		if (crc.readUInt16BE() != crc16([...header.slice(2), ...datalen, ...data])) {
-			this.log("API | ERROR: invalid crc");
-			return;
-		}
-		switch (msgtype) {
-			case MAGIC.MSGTYPE_GRP_STAT:
-				// decode groups status info
-				this.decode_groups_status(data);
-				break;
-			case MAGIC.MSGTYPE_AC_STAT:
-				// decode ac status info
-				this.decode_ac_status(data);
-				break;
+	// The Airtouch can send several messages in one TCP packet (e.g. multiple status
+	// replies after a command), and a message can also be split across packets.
+	// Accumulate incoming bytes and decode every complete message in the buffer.
+	this.rxBuffer = Buffer.alloc(0);
+	this.device.on("data", (chunk) => {
+		this.rxBuffer = Buffer.concat([this.rxBuffer, chunk]);
+		while (this.rxBuffer.length >= 8) {
+			// resync on the header if we are not at the start of a message
+			if (this.rxBuffer[0] != MAGIC.HEADER_BYTES[0] || this.rxBuffer[1] != MAGIC.HEADER_BYTES[1]) {
+				let next = this.rxBuffer.indexOf(Buffer.from(MAGIC.HEADER_BYTES), 1);
+				this.log("API | WARNING: discarding " + (next < 0 ? this.rxBuffer.length : next) + " unexpected bytes");
+				this.rxBuffer = next < 0 ? Buffer.alloc(0) : this.rxBuffer.slice(next);
+				continue;
+			}
+			let datalen = this.rxBuffer.readUInt16BE(6);
+			let total = 8 + datalen + 2;
+			if (this.rxBuffer.length < total)
+				break; // wait for the rest of the message
+			let message = this.rxBuffer.slice(0, total);
+			this.rxBuffer = this.rxBuffer.slice(total);
+			try {
+				this.handleMessage(message);
+			} catch (err) {
+				this.log("API | ERROR: failed to handle message: " + err.message);
+			}
 		}
 	});
 
