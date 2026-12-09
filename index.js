@@ -335,7 +335,7 @@ Airtouch.prototype.setupZoneAccessory = function(accessory) {
 			minStep: 5,
 			minValue: 0,
 			maxValue: 100})
-		.on("get", function(cb){ return cb(null, this.context.targetPosition); }.bind(accessory))
+		.on("get", function(cb){ return cb(null, this.context.targetPosition ?? this.context.damperPosition ?? 0); }.bind(accessory))
 		.on("set", this.zoneSetDamperPosition.bind(accessory));
 
 	damper
@@ -382,6 +382,7 @@ Airtouch.prototype.updateZoneAccessory = function(accessory, status) {
 	damper.setCharacteristic(Characteristic.ObstructionDetected, accessory.context.controlType);
 
 	accessory.context.damperPosition = status.group_damper_position;
+	accessory.context.targetPosition = status.group_damper_position;
 	damper.setCharacteristic(Characteristic.CurrentPosition, accessory.context.damperPosition);
 	damper.setCharacteristic(Characteristic.TargetPosition, accessory.context.damperPosition);
 
@@ -571,9 +572,10 @@ Airtouch.prototype.zoneSetActive = function(val, cb) {
 Airtouch.prototype.zoneSetDamperPosition = function(val, cb) {
 	// set damper position only when percentage control type is selected
 	if (this.context.controlType == MAGIC.GROUP_CONTROL_TYPES.DAMPER - 2 && this.context.damperPosition != val) {
-		this.context.damperPositon = val;
+		this.context.targetPosition = val;
 		this.api.zoneSetDamperPosition(this.context.serial, val);
 	} else if (this.context.damperPosition != val) {
+		this.context.targetPosition = this.context.damperPosition;
 		// reset the GUI to the old damper position when temperature control type is selected
 		this.getService(Service.Window).setCharacteristic(Characteristic.CurrentPosition, this.context.damperPosition);
 		this.getService(Service.Window).setCharacteristic(Characteristic.TargetPosition, this.context.damperPosition);
