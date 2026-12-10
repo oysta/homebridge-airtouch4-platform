@@ -241,6 +241,16 @@ Airtouch.prototype.setupACAccessory = function(accessory) {
 	this.log("Finished creating accessory [" + accessory.displayName + "]");
 };
 
+// index of the configured fan speed closest to the given AC fan speed number
+function closestFanIndex(fan_speeds, ac_fan_speed) {
+	let best = 0;
+	fan_speeds.forEach((name, i) => {
+		if (Math.abs(MAGIC.AC_FAN_SPEEDS[name] - ac_fan_speed) < Math.abs(MAGIC.AC_FAN_SPEEDS[fan_speeds[best]] - ac_fan_speed))
+			best = i;
+	});
+	return best;
+}
+
 // update AC accessory data
 Airtouch.prototype.updateACAccessory = function(accessory, status) {
 	let thermostat = accessory.getService(Service.Thermostat);
@@ -253,22 +263,31 @@ Airtouch.prototype.updateACAccessory = function(accessory, status) {
 		accessory.context.currentHeatingCoolingState = 2;
 	else // AUTO, for: 2=DRY, 3=FAN, 8=AUTO-HEAT, 9=AUTO-COOL
 		accessory.context.currentHeatingCoolingState = 3;
-	thermostat.setCharacteristic(Characteristic.CurrentHeatingCoolingState, accessory.context.currentHeatingCoolingState);
+	thermostat.updateCharacteristic(Characteristic.CurrentHeatingCoolingState, accessory.context.currentHeatingCoolingState);
 
 	accessory.context.targetHeatingCoolingState = accessory.context.currentHeatingCoolingState;
-	thermostat.setCharacteristic(Characteristic.TargetHeatingCoolingState, accessory.context.targetHeatingCoolingState);
+	thermostat.updateCharacteristic(Characteristic.TargetHeatingCoolingState, accessory.context.targetHeatingCoolingState);
 
 	accessory.context.currentTemperature = status.ac_temp;
-	thermostat.setCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
+	thermostat.updateCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
 
 	accessory.context.targetTemperature = status.ac_target;
-	thermostat.setCharacteristic(Characteristic.TargetTemperature, accessory.context.targetTemperature);
+	thermostat.updateCharacteristic(Characteristic.TargetTemperature, accessory.context.targetTemperature);
 
 	// convert AC fan speed number in AC fan speed string (e.g. 4 => High)
 	let fan_speed = Object.keys(MAGIC.AC_FAN_SPEEDS).find(key => MAGIC.AC_FAN_SPEEDS[key] === status.ac_fan_speed);
 	// convert AC fan speed string into homebridge fan rotation % (e.g. High => 99%) using the config array
-	accessory.context.rotationSpeed = accessory.context.fan_speeds.indexOf(fan_speed) * accessory.context.rotation_step;
-	thermostat.setCharacteristic(Characteristic.RotationSpeed, accessory.context.rotationSpeed);
+	let fan_index = accessory.context.fan_speeds.indexOf(fan_speed);
+	if (fan_index < 0) {
+		// the unit reported a speed that isn't in this unit's "fan" config list: show the
+		// closest configured speed rather than an out-of-range value
+		fan_index = closestFanIndex(accessory.context.fan_speeds, status.ac_fan_speed);
+		if (accessory.unknownFanSpeedLogged !== fan_speed)
+			this.log("[" + accessory.displayName + "] reported fan speed " + fan_speed + ", which is not in its \"fan\" config list; showing it as " + accessory.context.fan_speeds[fan_index]);
+		accessory.unknownFanSpeedLogged = fan_speed;
+	}
+	accessory.context.rotationSpeed = fan_index * accessory.context.rotation_step;
+	thermostat.updateCharacteristic(Characteristic.RotationSpeed, accessory.context.rotationSpeed);
 
 	// save history as Eve Thermo
 	let now = new Date().getTime() / 1000;
@@ -283,13 +302,13 @@ Airtouch.prototype.updateACAccessory = function(accessory, status) {
 	}
 
 	accessory.context.statusFault = status.ac_error_code;
-	thermostat.setCharacteristic(Characteristic.StatusFault, accessory.context.statusFault);
+	thermostat.updateCharacteristic(Characteristic.StatusFault, accessory.context.statusFault);
 
 	accessory.context.spillStatus = status.ac_spill;
-	thermostat.setCharacteristic(CustomCharacteristic.SpillStatus, accessory.context.spillStatus);
+	thermostat.updateCharacteristic(CustomCharacteristic.SpillStatus, accessory.context.spillStatus);
 
 	accessory.context.timerStatus = status.ac_timer_set;
-	thermostat.setCharacteristic(CustomCharacteristic.TimerStatus, accessory.context.timerStatus);
+	thermostat.updateCharacteristic(CustomCharacteristic.TimerStatus, accessory.context.timerStatus);
 
 	this.log("Finished updating accessory [" + accessory.displayName + "]");
 };
@@ -375,26 +394,26 @@ Airtouch.prototype.updateZoneAccessory = function(accessory, status) {
 	let sensor = accessory.getService(Service.TemperatureSensor);
 
 	accessory.context.active = status.group_power_state % 2;
-	zone.setCharacteristic(Characteristic.Active, accessory.context.active);
+	zone.updateCharacteristic(Characteristic.Active, accessory.context.active);
 
 	accessory.context.controlType = status.group_control_type;
 	// when using temperature control, set the damper as obstructed
-	damper.setCharacteristic(Characteristic.ObstructionDetected, accessory.context.controlType);
+	damper.updateCharacteristic(Characteristic.ObstructionDetected, accessory.context.controlType);
 
 	accessory.context.damperPosition = status.group_damper_position;
 	accessory.context.targetPosition = status.group_damper_position;
-	damper.setCharacteristic(Characteristic.CurrentPosition, accessory.context.damperPosition);
-	damper.setCharacteristic(Characteristic.TargetPosition, accessory.context.damperPosition);
+	damper.updateCharacteristic(Characteristic.CurrentPosition, accessory.context.damperPosition);
+	damper.updateCharacteristic(Characteristic.TargetPosition, accessory.context.damperPosition);
 
 	if (status.group_has_sensor) {
 		if (sensor.isHiddenService)
 			sensor.setHiddenService(false);
 
 		accessory.context.currentTemperature = status.group_temp;
-		sensor.setCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
+		sensor.updateCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
 
 		accessory.context.sensorLowBattery = status.group_battery_low;
-		sensor.setCharacteristic(Characteristic.StatusLowBattery, accessory.context.sensorLowBattery);
+		sensor.updateCharacteristic(Characteristic.StatusLowBattery, accessory.context.sensorLowBattery);
 
 		// save history as Eve Light Switch
 		accessory.historyService.addEntry({
@@ -428,9 +447,9 @@ Airtouch.prototype.updateZoneAccessory = function(accessory, status) {
 		let ac_sensor = ac.getService(accessory.displayName); // get sensor "Zone <N>" from ac
 		if (this.config["ac_include_temps"] == true) {
 			if (ac_sensor === undefined)
-				ac.addService(Service.TemperatureSensor, accessory.displayName, accessory.displayName);
-			ac_sensor.setCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
-		} else {
+				ac_sensor = ac.addService(Service.TemperatureSensor, accessory.displayName, accessory.displayName);
+			ac_sensor.updateCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
+		} else if (ac_sensor !== undefined) {
 			ac.removeService(ac_sensor);
 		}
 	}
@@ -503,17 +522,17 @@ Airtouch.prototype.updateThermoAccessory = function(accessory, status) {
 	let thermo = accessory.getService(Service.Thermostat);
 
 	accessory.context.active = status.group_has_sensor && status.group_control_type;
-	thermo.setCharacteristic(Characteristic.TargetHeatingCoolingState, accessory.context.active * 3);
+	thermo.updateCharacteristic(Characteristic.TargetHeatingCoolingState, accessory.context.active * 3);
 
 	let ac = Object.entries(this.units)[0][1];
 	accessory.context.currentHeatingCoolingState = accessory.context.active * ac.getService(Service.Thermostat).getCharacteristic(Characteristic.CurrentHeatingCoolingState).value;
-	thermo.setCharacteristic(Characteristic.CurrentHeatingCoolingState, accessory.context.currentHeatingCoolingState);
+	thermo.updateCharacteristic(Characteristic.CurrentHeatingCoolingState, accessory.context.currentHeatingCoolingState);
 
 	accessory.context.currentTemperature = status.group_temp;
-	thermo.setCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
+	thermo.updateCharacteristic(Characteristic.CurrentTemperature, accessory.context.currentTemperature);
 
 	accessory.context.targetTemperature = status.group_target;
-	thermo.setCharacteristic(Characteristic.TargetTemperature, accessory.context.targetTemperature);
+	thermo.updateCharacteristic(Characteristic.TargetTemperature, accessory.context.targetTemperature);
 
 	// save history as Eve Room
 	//accessory.historyService.addEntry({
@@ -550,9 +569,10 @@ Airtouch.prototype.acSetRotationSpeed = function(val, cb) {
 	if (this.context.rotationSpeed != val) {
 		this.context.rotationSpeed = val;
 		// convert homebridge fan rotation % into AC fan speed string (e.g. 99% => High) using the config array
-		let fan_speed = this.context.fan_speeds[val / this.context.rotation_step];
+		let fan_speed = this.context.fan_speeds[Math.round(val / this.context.rotation_step)];
 		// convert AC fan speed string in AC fan speed number (e.g. High => 4) and update AC
-		this.api.acSetFanSpeed(this.context.serial, MAGIC.AC_FAN_SPEEDS[fan_speed]);
+		if (fan_speed in MAGIC.AC_FAN_SPEEDS)
+			this.api.acSetFanSpeed(this.context.serial, MAGIC.AC_FAN_SPEEDS[fan_speed]);
 	}
 	cb();
 };
@@ -577,8 +597,8 @@ Airtouch.prototype.zoneSetDamperPosition = function(val, cb) {
 	} else if (this.context.damperPosition != val) {
 		this.context.targetPosition = this.context.damperPosition;
 		// reset the GUI to the old damper position when temperature control type is selected
-		this.getService(Service.Window).setCharacteristic(Characteristic.CurrentPosition, this.context.damperPosition);
-		this.getService(Service.Window).setCharacteristic(Characteristic.TargetPosition, this.context.damperPosition);
+		this.getService(Service.Window).updateCharacteristic(Characteristic.CurrentPosition, this.context.damperPosition);
+		this.getService(Service.Window).updateCharacteristic(Characteristic.TargetPosition, this.context.damperPosition);
 	}
 	cb();
 };
